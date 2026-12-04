@@ -169,8 +169,8 @@ git tag -f "$POST_TAG" >/dev/null
 cat <<EOF
 
 下一步（脚本不代你执行）：
-    git push origin $BRANCH --tags          # 备份到自己的 fork
-    git tag -f $POST_TAG && git push origin $POST_TAG
+    git push origin $BRANCH                 # 备份（不要 --tags，会把上游 tag 一起推去触发 GHCR）
+    git push origin <自己的发布 tag>        # 只在真发版时推
 
 记得在 docs/upstream-sync.md 台账里补一行：
     同步日期 / 上游版本 / 上游提交数($BEHIND) / 冲突文件 / 取舍 / 验证结果

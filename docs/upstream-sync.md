@@ -39,8 +39,17 @@ git diff --stat     HEAD...upstream/main
 git tag pre-sync-$(date +%Y%m%d-%H%M%S)         # ③ 打退路
 git merge --no-ff upstream/main                 # ④ 合并
 make test && make build                         # ⑤ 验证
-git push origin main --tags                     # ⑥ 备份
+git push origin main                            # ⑥ 备份（tag 另外单独推，见下）
+git push origin v0.5.8-beta.1                   # 发布时才推自己的 tag
 ```
+
+> **别用 `git push --tags`。** `git fetch upstream --tags` 会把上游的 `v0.5.5-beta`…
+> `v0.5.8-beta` 一并拉进本地，`--tags` 就会把它们全推到自己的 fork。这些 tag 指着的
+> 是上游提交（不带二开改动），而 GHCR 流水线的触发规则是 `on.push.tags: v*`，
+> 一旦命中就会把 `latest` 覆盖成纯上游镜像。
+>
+> 2026-12-04 实际踩到：推完没触发构建（那些 tag 指向的 commit 里根本没有
+> `docker-ghcr.yml`），已 `git push origin --delete` 清掉。但别赌第二次。
 
 **别攒。** 上游改动活跃，攒 2 个月冲突会从几行涨到几十个文件——因为上游改过的行和你
 改过的行重叠概率随时间上升。
