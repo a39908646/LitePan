@@ -151,6 +151,20 @@ make build-nofuse
 **给二开功能补测试。** `make test` 是唯一能发现"编译通过了但功能被上游改了行为"的手段——
 这类静默失效比编译错误危险得多。
 
+### Windows 上的测试基线（2026-12-04 实测）
+
+本机跑 `go test ./...` 有 14 个用例必定失败，**都是环境问题，不是代码问题**：
+
+| 包 | 用例 | 原因 |
+|---|---|---|
+| `internal/config` | `TestLoadStrmDirDefaultsBesideData`<br>`TestLoadStrmDirDefaultsBesideCustomDataDir` | 硬编码 `/` 路径分隔符 |
+| `internal/strm` | `TestMetadataSubdirectorySyncPolicies`<br>`TestRemovableSystemMetadataNames`<br>`TestLocalRelPathKeepsExistingNamingWhenISOCompatibilityDisabled`<br>`TestLocalRelPathUsesISOSuffixWhenCompatibilityEnabled`<br>`TestAlignMetadataItemsForISO`<br>`TestAlignMetadataItemsKeepsCompleteDottedISOStem`<br>`TestAlignISOMetadataInSubdirectory` | 硬编码 `/`；`Icon` 是 Windows 保留名 |
+| `internal/offlinedownload` | `TestBuiltinMagnet*`（3 个） | TempDir 清理时 `.torrent.db` 仍被占用 |
+| `internal/strmdelete` | `TestReconcileOnlyScansNewOrReplacedRoots`<br>`TestNativeWatcherAddsSubtreeAndQueuesDirectoryDeletion` | rename 被打开句柄拒绝；真实 fsnotify 事件不按时到 |
+
+判据：**合并前后逐条比对失败清单**，只要没有新增，就是干净合并。
+在 Linux 跑一遍才是真正的门禁。
+
 ---
 
 ## 7. 同步台账
@@ -159,6 +173,7 @@ make build-nofuse
 
 | 同步日期 | 上游版本 / tag | 上游提交数 | 冲突文件 | 处理取舍 | 验证 |
 |---|---|---|---|---|---|
+| 2026-12-04 | v0.5.7-Beta → v0.5.8-Beta（`upstream/main` @ `0a5fd49`，tag `v0.5.8-beta`） | 11 | `go.mod`<br>`go.sum` | 取上游新依赖版本为基线，重贴二开独有的 `halalcloud/golang-sdk-lite`、`ipfs/go-cid`、`go-varint v0.1.0`；`go.sum` 整体取上游后 `go mod tidy` 重算。<br>其余 6 个重叠文件（`Makefile`、`drivers/WebDAV/driver.go`、`internal/driver/driver.go`、`internal/file/service.go`、`internal/strmdelete/service_test.go`、`internal/upload/manager_test.go`）自动合并无冲突 | `go build ./...` ✅<br>`GOOS=linux go build -tags fuse` ✅<br>`go vet ./...` ✅<br>`go test ./...`：仅剩 14 个 Windows 环境用例失败（与合并前基线逐条比对，无新增，见下）|
 | （示例）2025-01-15 | v0.5.7-Beta → v0.5.8 | 42 | `internal/api/router.go`（双加路由）<br>`internal/api/web/**`（产物） | 路由两边都留；产物取本地后 rebuild | `make test` ✅ |
 
 ---
