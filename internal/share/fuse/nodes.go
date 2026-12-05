@@ -206,23 +206,60 @@ func (d *cloudDir) Rmdir(ctx context.Context, name string) syscall.Errno {
 	if errno != 0 {
 		return errno
 	}
+	var (
+		target *cloudDir
+		item   domain.FileItem
+	)
 	if ch := d.GetChild(name); ch != nil {
 		if dir, ok := ch.Operations().(*cloudDir); ok {
-			if err := d.b.deps.Files.DeleteFiles(ctx, d.b.accountID(), []string{dir.item.ID}, d.item.ID); err != nil {
-				return errnoFor(err)
-			}
-			return 0
+			target = dir
+			item = dir.item
 		}
 	}
-	item, errno := d.lookupChildItem(ctx, name)
-	if errno != 0 {
-		return errno
+	if target == nil {
+		got, errno := d.lookupChildItem(ctx, name)
+		if errno != 0 {
+			return errno
+		}
+		if !got.IsDir {
+			return syscall.ENOTDIR
+		}
+		item = got
 	}
-	if !item.IsDir {
-		return syscall.ENOTDIR
+	// rmdir 必须拒绝非空目录：底层驱动的 DeleteFiles 会把目录整体移入回收站，
+	// 不校验就等于“删除非空目录也报成功”。外部工具（如 mdc-ng 的 fs_guard 探测）
+	// 正是靠 rmdir 是否返回 ENOTEMPTY 判断该挂载能否安全清理空目录；
+	// 缺了这个校验，整片挂载会被标记为不安全，空目录清理永久失效。
+	if errno := d.ensureDirEmpty(ctx, target, item); errno != 0 {
+		return errno
 	}
 	if err := d.b.deps.Files.DeleteFiles(ctx, d.b.accountID(), []string{item.ID}, d.item.ID); err != nil {
 		return errnoFor(err)
+	}
+	return 0
+}
+
+// ensureDirEmpty 判断待删除目录是否为空。
+// 本会话内存里的子节点（尤其尚未上传完成的 staging 文件）不会出现在云端列表，
+// 但确实占着目录，必须算作非空；失效的 staging 节点按 Readdir 的语义回收、不算。
+func (d *cloudDir) ensureDirEmpty(ctx context.Context, target *cloudDir, item domain.FileItem) syscall.Errno {
+	if target != nil {
+		for _, ch := range target.Children() {
+			if st, ok := ch.Operations().(*stagingFile); ok && st.stale(ctx) {
+				target.dropStagingNode(st)
+				continue
+			}
+			return syscall.ENOTEMPTY
+		}
+	}
+	// 强制刷新：本地目录缓存可能还是几分钟前的，会把“已经有文件”判成空。
+	items, err := d.b.deps.Files.List(ctx, d.b.accountID(), item.ID, true)
+	if err != nil {
+		// 查不到不等于空，保守拒绝删除。
+		return errnoFor(err)
+	}
+	if len(items) > 0 {
+		return syscall.ENOTEMPTY
 	}
 	return 0
 }
