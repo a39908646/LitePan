@@ -183,6 +183,7 @@ make build-nofuse
 | 同步日期 | 上游版本 / tag | 上游提交数 | 冲突文件 | 处理取舍 | 验证 |
 |---|---|---|---|---|---|
 | 2026-12-04 | v0.5.7-Beta → v0.5.8-Beta（`upstream/main` @ `0a5fd49`，tag `v0.5.8-beta`） | 11 | `go.mod`<br>`go.sum` | 取上游新依赖版本为基线，重贴二开独有的 `halalcloud/golang-sdk-lite`、`ipfs/go-cid`、`go-varint v0.1.0`；`go.sum` 整体取上游后 `go mod tidy` 重算。<br>其余 6 个重叠文件（`Makefile`、`drivers/WebDAV/driver.go`、`internal/driver/driver.go`、`internal/file/service.go`、`internal/strmdelete/service_test.go`、`internal/upload/manager_test.go`）自动合并无冲突 | `go build ./...` ✅<br>`GOOS=linux go build -tags fuse` ✅<br>`go vet ./...` ✅<br>`go test ./...`：仅剩 14 个 Windows 环境用例失败（与合并前基线逐条比对，无新增，见下）|
+| 2026-12-17 | v0.5.8-Beta → v1.0.0（`upstream/main` @ `97cfbe9`，tag `v1.0.0`） | 33 | `web/src/components/admin/CrossDriveTransfer.vue`<br>`web/src/components/admin/CrossDrivePlainTransfer.vue` | 两文件取上游新 UI（topbar 布局 / 内联星图面板 / 记住上次线路），再把 fork 的选文件能力移植上去：`allow-files`、树勾选与全选/全不选、`is_file` 透传、`dstLanding` 落点提示；`CrossDriveTransferPage.vue` 回上游（去掉 `:active`）。`go.mod`/`go.sum`/`Dockerfile` 上游未改，其余 7 个重叠文件自动合并 | `go build ./...` ✅<br>`go vet ./...` ✅<br>`GOOS=linux go build -tags fuse` ✅<br>`go test ./...`：仅剩 14 个 Windows 环境基线失败（无新增）<br>SFC parse/compileScript/compileTemplate ✅（3 个改动 .vue）|
 | （示例）2025-01-15 | v0.5.7-Beta → v0.5.8 | 42 | `internal/api/router.go`（双加路由）<br>`internal/api/web/**`（产物） | 路由两边都留；产物取本地后 rebuild | `make test` ✅ |
 
 ---
