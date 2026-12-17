@@ -59,14 +59,35 @@ func (p *Planner) resolveGroupMatch(
 	knownMatch *tmdbMatchResult,
 	allowRecognition bool,
 ) (tmdbMatchResult, bool, error) {
-	if p.isAlreadyOrganizedRenameGroup(key, items) {
+	existingID := p.findExistingTMDBIDInGroup(items)
+	needsSelectedID := key.dirID == p.parentID && p.cfg.SourceParentID != "" &&
+		rules.FindTMDBIDInName(key.dirName) == "" && (knownMatch != nil || existingID != "")
+	if !needsSelectedID && p.isAlreadyOrganizedRenameGroup(key, items) {
 		for _, entry := range items {
 			p.skip(entry.item, "已整理")
 		}
 		return tmdbMatchResult{}, false, nil
 	}
+	if knownMatch == nil && key.tmdbTypeIssue != "" {
+		p.recordNeedsMatch(key, items, key.tmdbTypeIssue, nil)
+		for _, entry := range items {
+			p.skip(entry.item, key.tmdbTypeIssue)
+		}
+		return tmdbMatchResult{}, false, nil
+	}
 
-	if strings.TrimSpace(key.title) == "" {
+	var tmdbInfo tmdbMatchResult
+	canMatch := knownMatch == nil && p.useTMDB && p.tmdbAvailable
+	if knownMatch != nil {
+		tmdbInfo = *knownMatch
+	} else if canMatch && existingID != "" {
+		var err error
+		tmdbInfo, err = p.matchTaggedTMDB(existingID, key.mediaKind)
+		if err != nil {
+			return tmdbMatchResult{}, false, err
+		}
+	}
+	if strings.TrimSpace(key.title) == "" && tmdbInfo.title == "" {
 		if allowRecognition && p.deferForRecognition(key, items, alignDefaults, "无法识别标题，请手动匹配", "无法识别", nil) {
 			return tmdbMatchResult{}, false, nil
 		}
@@ -76,7 +97,7 @@ func (p *Planner) resolveGroupMatch(
 		}
 		return tmdbMatchResult{}, false, nil
 	}
-	if allowRecognition && p.isLowConfidenceGroup(key, items) {
+	if allowRecognition && tmdbInfo.title == "" && p.isLowConfidenceGroup(key, items) {
 		if p.deferForRecognition(key, items, alignDefaults, "识别置信度过低，请手动匹配", "识别置信度过低", nil) {
 			return tmdbMatchResult{}, false, nil
 		}
@@ -87,17 +108,14 @@ func (p *Planner) resolveGroupMatch(
 		return tmdbMatchResult{}, false, nil
 	}
 
-	var tmdbInfo tmdbMatchResult
-	if knownMatch != nil {
-		tmdbInfo = *knownMatch
-	} else if p.useTMDB && p.tmdbAvailable {
+	if canMatch && existingID == "" {
 		var err error
 		tmdbInfo, err = p.matchTMDBForGroup(key, items)
 		if err != nil {
 			return tmdbMatchResult{}, false, err
 		}
 	}
-	if allowRecognition && p.useTMDB && p.tmdbAvailable && tmdbInfo.tmdbID == "" && p.findExistingTMDBIDInGroup(items) == "" {
+	if allowRecognition && p.useTMDB && p.tmdbAvailable && tmdbInfo.tmdbID == "" && existingID == "" {
 		matchReason := "TMDB 未匹配到影片，可手动选择"
 		skipReason := "未匹配 TMDB"
 		if tmdbInfo.ambiguous {
@@ -128,11 +146,9 @@ func (p *Planner) resolveGroupMatch(
 		}
 		return tmdbMatchResult{}, false, nil
 	}
-	if tmdbInfo.tmdbID == "" {
-		if preserved := p.findExistingTMDBIDInGroup(items); preserved != "" {
-			tmdbInfo = tmdbMatchResult{tmdbID: preserved, confidence: 0.5}
-			p.log(fmt.Sprintf("[计划] 保留原有 TMDB 标识（TMDB 未匹配/不可达）: tmdb-%s", preserved))
-		}
+	if tmdbInfo.tmdbID == "" && existingID != "" {
+		tmdbInfo = tmdbMatchResult{tmdbID: existingID, confidence: 0.5}
+		p.log(fmt.Sprintf("[计划] 保留原有 TMDB 标识（TMDB 未匹配/不可达）: tmdb-%s", existingID))
 	}
 	if tmdbInfo.tmdbID == "" {
 		p.recordNeedsMatch(key, items, "TMDB 未匹配到影片，可手动选择", nil)
@@ -231,6 +247,10 @@ func (p *Planner) planGroupDirectory(
 				break
 			}
 		}
+	}
+
+	if key.dirID == p.parentID && p.cfg.SourceParentID != "" {
+		parentOfDir = p.cfg.SourceParentID
 	}
 
 	promotedMoveTarget := ""
@@ -600,7 +620,7 @@ func (p *Planner) renameEntryNeedsPlacement(key groupKey, entry batchEntry) bool
 
 // renameNeedsWorkFolder 为根目录、通用媒体目录和合集中的散落文件建立作品目录。
 func (p *Planner) renameNeedsWorkFolder(entry batchEntry) bool {
-	if entry.sourceDirID == p.parentID {
+	if entry.sourceDirID == p.parentID && (p.cfg.SourceParentID == "" || entry.sourceDirName == "") {
 		return true
 	}
 	name := entry.sourceDirName
@@ -719,19 +739,25 @@ func (p *Planner) planMetaFollowers(entry batchEntry, newBase, dependActionID st
 
 func (p *Planner) findExistingTMDBIDInGroup(items []batchEntry) string {
 	for _, entry := range items {
-		if id := rules.FindTMDBIDInName(entry.item.Name); id != "" {
+		if id, _, _ := taggedTMDBName(entry); id != "" {
 			return id
-		}
-		if entry.sourceDirName != "" {
-			if id := rules.FindTMDBIDInName(entry.sourceDirName); id != "" {
-				return id
-			}
-		}
-		for _, anc := range entry.ancestors {
-			if id := rules.FindTMDBIDInName(anc.Name); id != "" {
-				return id
-			}
 		}
 	}
 	return ""
+}
+
+func taggedTMDBName(entry batchEntry) (id, name string, fromFile bool) {
+	if id := rules.FindTMDBIDInName(entry.item.Name); id != "" {
+		return id, entry.item.Name, true
+	}
+	for i := len(entry.ancestors) - 1; i >= 0; i-- {
+		dir := entry.ancestors[i]
+		if id := rules.FindTMDBIDInName(dir.Name); id != "" {
+			return id, dir.Name, false
+		}
+		if dir.ID == entry.standaloneMovieDirID {
+			break
+		}
+	}
+	return "", "", false
 }
